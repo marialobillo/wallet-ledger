@@ -34,9 +34,68 @@ Each step is a chapter. Each chapter has a problem, a guarantee, and a test that
 | `webhook_events` | The raw event from the processor. Provider + event id is unique |
 | `holds` | Money reserved for a payout, not yet paid |
 
-ER diagram: `docs/er-diagram.png` (to add)
+```mermaid
+erDiagram
+    accounts ||--o{ entries : has
+    transactions ||--o{ entries : has
+    accounts ||--o{ holds : reserves
+    transactions |o--o{ holds : settles
+
+    accounts {
+        uuid id PK
+        text kind "user_wallet, platform_revenue, processor, payouts"
+        uuid owner_id "only for user_wallet"
+        text currency
+        timestamptz created_at
+    }
+    transactions {
+        uuid id PK
+        text idempotency_key UK
+        text kind "deposit, purchase, payout, refund"
+        text currency
+        timestamptz created_at
+    }
+    entries {
+        uuid id PK
+        uuid transaction_id FK
+        uuid account_id FK
+        text direction "debit, credit"
+        bigint amount "cents, above zero"
+        text currency FK "same as transaction and account"
+        timestamptz created_at
+    }
+    webhook_events {
+        uuid id PK
+        text provider UK "unique with event_id"
+        text event_id UK
+        jsonb payload
+        text status "received, processed, failed"
+        timestamptz received_at
+        timestamptz processed_at "optional"
+    }
+    holds {
+        uuid id PK
+        uuid account_id FK
+        text currency FK
+        bigint amount "cents, above zero"
+        text status "active, captured, released"
+        uuid transaction_id FK "optional"
+        timestamptz created_at
+    }
+```
+
+## Run the tests
+
+Needs Docker and Node.
+
+```sh
+npm install
+npm test
+```
 
 ## Guarantees
+
+Schema (chapter 1): the database rejects a commit that leaves a transaction's debits different from its credits, and no balance is stored: it is calculated from the entries.
 
 - In every transaction, debits equal credits.
 - A transaction is saved fully or not at all.

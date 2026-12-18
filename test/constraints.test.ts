@@ -49,7 +49,9 @@ async function transaction(
   kind: string = TRANSACTION_KIND[0],
 ) {
   const { rows } = await client.query<{ id: string }>(
-    'INSERT INTO transactions (idempotency_key, currency, kind) VALUES ($1, $2, $3) RETURNING id',
+    `INSERT INTO transactions (idempotency_key, currency, kind, payload_hash)
+     VALUES ($1, $2, $3, 'not-used')
+     RETURNING id`,
     [key, currency, kind],
   );
   return rows[0]!.id;
@@ -189,8 +191,15 @@ describe('accounts', () => {
 
 describe('transactions', () => {
   it.each(TRANSACTION_KIND)('accepts the kind %s', async (kind) => {
+    const from = await account();
+    const to = await account();
     await expect(
-      commit((client) => transaction(client, 'EUR', randomUUID(), kind)),
+      commit(async (client) => {
+        const id = await transaction(client, 'EUR', randomUUID(), kind);
+        await entry(client, id, from, 'debit', 1000);
+        await entry(client, id, to, 'credit', 1000);
+        return id;
+      }),
     ).resolves.toBeDefined();
   });
 
@@ -202,7 +211,13 @@ describe('transactions', () => {
 
   it('rejects a repeated idempotency key', async () => {
     const key = randomUUID();
-    await commit((client) => transaction(client, 'EUR', key));
+    const from = await account();
+    const to = await account();
+    await commit(async (client) => {
+      const id = await transaction(client, 'EUR', key);
+      await entry(client, id, from, 'debit', 1000);
+      await entry(client, id, to, 'credit', 1000);
+    });
     await expect(commit((client) => transaction(client, 'EUR', key))).rejects.toMatchObject(
       violates('transactions_idempotency_key_unique'),
     );
